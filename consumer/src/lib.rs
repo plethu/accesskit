@@ -5,6 +5,9 @@
 
 #![no_std]
 
+#[cfg(test)]
+mod filtered_siblings;
+
 extern crate alloc;
 
 pub(crate) mod tree;
