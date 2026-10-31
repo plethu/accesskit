@@ -30,7 +30,6 @@ pub enum Property {
     Value(f64),
 }
 
-#[allow(clippy::enum_variant_names)]
 #[derive(Debug)]
 pub enum ObjectEvent {
     ActiveDescendantChanged(NodeId),
