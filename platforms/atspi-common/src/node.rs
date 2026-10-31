@@ -524,7 +524,6 @@ impl NodeWrapper<'_> {
         self.notify_state_changes(adapter, old);
         self.notify_property_changes(adapter, old);
         self.notify_bounds_changes(window_bounds, adapter, old);
-        self.notify_children_changes(adapter, old);
     }
 
     fn notify_state_changes(&self, adapter: &Adapter, old: &NodeWrapper<'_>) {
@@ -607,20 +606,25 @@ impl NodeWrapper<'_> {
         }
     }
 
-    fn notify_children_changes(&self, adapter: &Adapter, old: &NodeWrapper<'_>) {
-        let old_filtered_children = old.filtered_child_ids().collect::<Vec<NodeId>>();
-        let new_filtered_children = self.filtered_child_ids().collect::<Vec<NodeId>>();
-        for (index, child) in new_filtered_children.iter().enumerate() {
-            if !old_filtered_children.contains(child) {
-                adapter.emit_object_event(self.id(), ObjectEvent::ChildAdded(index, *child));
+    pub(crate) fn children_changes(&self, old: &NodeWrapper<'_>) -> Vec<ObjectEvent> {
+        let old_children = old.filtered_child_ids().collect::<Vec<_>>();
+        let new_children = self.filtered_child_ids().collect::<Vec<_>>();
+        let old_ids = old_children.iter().copied().collect::<std::collections::HashSet<_>>();
+        let new_ids = new_children.iter().copied().collect::<std::collections::HashSet<_>>();
+        let mut events = Vec::new();
+        for (index, child) in new_children.into_iter().enumerate() {
+            if !old_ids.contains(&child) {
+                events.push(ObjectEvent::ChildAdded(index, child));
             }
         }
-        for child in old_filtered_children.into_iter() {
-            if !new_filtered_children.contains(&child) {
-                adapter.emit_object_event(self.id(), ObjectEvent::ChildRemoved(child));
+        for child in old_children {
+            if !new_ids.contains(&child) {
+                events.push(ObjectEvent::ChildRemoved(child));
             }
         }
+        events
     }
+
 }
 
 #[derive(Clone)]
