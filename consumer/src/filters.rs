@@ -7,6 +7,26 @@ use accesskit::{Rect, Role};
 
 use crate::node::Node;
 
+#[cfg(test)]
+extern crate std;
+#[cfg(test)]
+std::thread_local! {
+    static BASE_CHECKS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    static HIDDEN_ANCESTOR_VISITS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+#[cfg(test)]
+fn take_base_checks() -> usize {
+    BASE_CHECKS.with(|checks| checks.replace(0))
+}
+#[cfg(test)]
+pub(crate) fn record_hidden_ancestor_visit() {
+    HIDDEN_ANCESTOR_VISITS.with(|visits| visits.set(visits.get() + 1));
+}
+#[cfg(test)]
+fn take_hidden_ancestor_visits() -> usize {
+    HIDDEN_ANCESTOR_VISITS.with(|visits| visits.replace(0))
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FilterResult {
     Include,
@@ -14,12 +34,14 @@ pub enum FilterResult {
     ExcludeSubtree,
 }
 
-fn common_filter_base(node: &Node) -> Option<FilterResult> {
+fn common_filter_base(node: &Node, hidden: impl FnOnce() -> bool) -> Option<FilterResult> {
+    #[cfg(test)]
+    BASE_CHECKS.with(|checks| checks.set(checks.get() + 1));
     if node.is_focused() {
         return Some(FilterResult::Include);
     }
 
-    if node.is_hidden() {
+    if hidden() {
         return Some(FilterResult::ExcludeSubtree);
     }
 
@@ -37,7 +59,7 @@ fn common_filter_base(node: &Node) -> Option<FilterResult> {
 }
 
 fn common_filter_without_parent_checks(node: &Node) -> FilterResult {
-    common_filter_base(node).unwrap_or(FilterResult::Include)
+    common_filter_base(node, || node.is_hidden()).unwrap_or(FilterResult::Include)
 }
 
 fn is_first_sibling_in_parent_bbox<'a>(
@@ -52,7 +74,7 @@ fn is_first_sibling_in_parent_bbox<'a>(
 }
 
 pub fn common_filter(node: &Node) -> FilterResult {
-    if let Some(result) = common_filter_base(node) {
+    if let Some(result) = common_filter_base(node, || node.is_hidden()) {
         return result;
     }
 
@@ -62,7 +84,11 @@ pub fn common_filter(node: &Node) -> FilterResult {
         }
     }
 
-    if let Some(parent) = node.filtered_parent(&common_filter_without_parent_checks) {
+    geometry_filter(node, &common_filter_without_parent_checks)
+}
+
+fn geometry_filter(node: &Node, parent_filter: &impl Fn(&Node) -> FilterResult) -> FilterResult {
+    if let Some(parent) = node.filtered_parent(parent_filter) {
         if parent.clips_children() {
             // If the parent clips its children, then exclude this subtree
             // if this child's bounding box isn't inside the parent's bounding
@@ -90,6 +116,35 @@ pub fn common_filter(node: &Node) -> FilterResult {
 
     FilterResult::Include
 }
+
+/// Apply the common exposure rules to every ancestor, including transparent nodes.
+///
+/// A focused or transparent node cannot bypass a subtree excluded elsewhere on
+/// its ancestor chain. A visible node proves its complete ancestry unhidden;
+/// reuse that proof for ancestor checks, but not for sibling branches. Hidden
+/// ancestry keeps the original inherited checks and focused-node exceptions.
+pub fn common_filter_reachable(node: &Node) -> FilterResult {
+    let ancestry_is_visible = !node.is_hidden();
+    let base = |node: &Node| common_filter_base(node, || !ancestry_is_visible && node.is_hidden());
+    let parent_filter = |node: &Node| base(node).unwrap_or(FilterResult::Include);
+    let local = |node: &Node| base(node).unwrap_or_else(|| geometry_filter(node, &parent_filter));
+    let result = local(node);
+    if result == FilterResult::ExcludeSubtree {
+        return result;
+    }
+    let mut parent = node.parent();
+    while let Some(ancestor) = parent {
+        if local(&ancestor) == FilterResult::ExcludeSubtree {
+            return FilterResult::ExcludeSubtree;
+        }
+        parent = ancestor.parent();
+    }
+    result
+}
+
+#[cfg(test)]
+#[path = "filters/reachable_tests.rs"]
+mod reachable_tests;
 
 pub fn common_filter_with_root_exception(node: &Node) -> FilterResult {
     if node.is_root() {
