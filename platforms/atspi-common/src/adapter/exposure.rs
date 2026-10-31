@@ -115,7 +115,10 @@ impl AdapterChangeHandler<'_> {
     }
 
     fn queue_children_changes(&mut self, old: &Node, new: &Node) {
-        if filter(old) != FilterResult::Include
+        // A transformed region reaches the same parent through many descendants.
+        // Its children diff has already been queued, including the exposure checks.
+        if self.exposure.parents.contains(&new.id())
+            || filter(old) != FilterResult::Include
             || filter(new) != FilterResult::Include
             || !self.exposure.parents.insert(new.id())
         {
