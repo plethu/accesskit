@@ -114,3 +114,11 @@ applied after the region commit, diffs queued child edges through the same per-s
 Scrolling a manuscript queues many parents whose children cross the clip; their uncached child
 filtering had become most of the remaining adapter cost. The fixed translation across the clip now
 makes 36 uncached filter calls, previously 270, all from registering and retiring changed controls.
+
+the `accesskit-expanded-state` commit maps a node's expanded state to AT-SPI, as Chromium and GTK
+do: a node that reports one is EXPANDABLE, and EXPANDED while open. Upstream reads the state only on
+Windows and iOS (checked in `platforms/atspi-common/src/node.rs` at upstream `9986e655`), so on
+Linux a screen reader couldn't tell which of Writer's scene disclosures was open. State-change
+events follow from the existing state diff. `adapter/expanded_tests.rs` covers opening, closing,
+gaining and losing the state; Writer's native probes check the open scene's row through it. Drop
+this commit when upstream maps the state.

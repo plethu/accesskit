@@ -27,6 +27,8 @@ use std::{
     },
 };
 
+#[cfg(test)]
+mod expanded_tests;
 mod exposure;
 
 struct AdapterChangeHandler<'a> {
