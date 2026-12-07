@@ -443,7 +443,11 @@ impl<'a> Node<'a> {
     }
 
     pub fn is_hidden(&self) -> bool {
-        self.fetch_inherited_flag(NodeData::is_hidden)
+        self.fetch_inherited_flag(|data| {
+            #[cfg(test)]
+            crate::filters::record_hidden_ancestor_visit();
+            data.is_hidden()
+        })
     }
 
     pub fn level(&self) -> Option<usize> {
