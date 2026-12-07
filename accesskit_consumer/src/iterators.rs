@@ -274,9 +274,7 @@ fn next_filtered_sibling<'a>(
                     if result == FilterResult::Include {
                         return next;
                     }
-                    if result == FilterResult::ExcludeNode {
-                        consider_children = true;
-                    }
+                    consider_children = result == FilterResult::ExcludeNode;
                 }
                 _ => {
                     let parent = current.parent();
@@ -315,9 +313,7 @@ fn previous_filtered_sibling<'a>(
                     if result == FilterResult::Include {
                         return previous;
                     }
-                    if result == FilterResult::ExcludeNode {
-                        consider_children = true;
-                    }
+                    consider_children = result == FilterResult::ExcludeNode;
                 }
                 _ => {
                     let parent = current.parent();

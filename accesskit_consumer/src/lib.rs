@@ -5,6 +5,9 @@
 
 #![no_std]
 
+#[cfg(test)]
+mod filtered_siblings;
+
 extern crate alloc;
 
 pub(crate) mod tree;
@@ -14,7 +17,10 @@ pub(crate) mod node;
 pub use node::{FullNodeId, NodeRef};
 
 pub(crate) mod filters;
-pub use filters::{FilterResult, common_filter, common_filter_with_root_exception};
+pub use filters::{
+    FilterResult, ReachableFilter, common_filter, common_filter_reachable,
+    common_filter_with_root_exception,
+};
 
 pub(crate) mod iterators;
 
