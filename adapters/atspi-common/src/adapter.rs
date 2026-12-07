@@ -28,6 +28,10 @@ use std::{
     },
 };
 
+#[cfg(test)]
+mod expanded_tests;
+mod exposure;
+
 struct AdapterChangeHandler<'a> {
     adapter: &'a Adapter,
     added_nodes: HashSet<FullNodeId>,
@@ -35,6 +39,7 @@ struct AdapterChangeHandler<'a> {
     checked_text_change: HashSet<FullNodeId>,
     text_attributes_changed: HashSet<FullNodeId>,
     selection_changed: HashSet<FullNodeId>,
+    exposure: exposure::ExposureChanges,
 }
 
 impl<'a> AdapterChangeHandler<'a> {
@@ -46,6 +51,7 @@ impl<'a> AdapterChangeHandler<'a> {
             checked_text_change: HashSet::new(),
             text_attributes_changed: HashSet::new(),
             selection_changed: HashSet::new(),
+            exposure: exposure::ExposureChanges::default(),
         }
     }
 
@@ -84,13 +90,6 @@ impl<'a> AdapterChangeHandler<'a> {
         }
     }
 
-    fn add_subtree(&mut self, node: &NodeRef) {
-        self.add_node(node);
-        for child in node.filtered_children(&filter) {
-            self.add_subtree(&child);
-        }
-    }
-
     fn remove_node(&mut self, node: &NodeRef) {
         let id = node.id();
         if self.removed_nodes.contains(&id) {
@@ -112,13 +111,6 @@ impl<'a> AdapterChangeHandler<'a> {
         if let Some(true) = node.is_selected() {
             self.enqueue_selection_changed_if_needed(node);
         }
-    }
-
-    fn remove_subtree(&mut self, node: &NodeRef) {
-        for child in node.filtered_children(&filter) {
-            self.remove_subtree(&child);
-        }
-        self.remove_node(node);
     }
 
     fn emit_text_change_if_needed_parent(&mut self, old_node: &NodeRef, new_node: &NodeRef) {
@@ -319,38 +311,10 @@ impl TreeChangeHandler for AdapterChangeHandler<'_> {
     fn node_updated(&mut self, old_node: &NodeRef, new_node: &NodeRef) {
         self.emit_text_change_if_needed(old_node, new_node);
         self.emit_text_attributes_change_if_needed(old_node, new_node);
-        let filter_old = filter(old_node);
-        let filter_new = filter(new_node);
-        if filter_new != filter_old {
-            if filter_new == FilterResult::Include {
-                if filter_old == FilterResult::ExcludeSubtree {
-                    self.add_subtree(new_node);
-                } else {
-                    self.add_node(new_node);
-                }
-            } else if filter_old == FilterResult::Include {
-                if filter_new == FilterResult::ExcludeSubtree {
-                    self.remove_subtree(old_node);
-                } else {
-                    self.remove_node(old_node);
-                }
-            }
-        } else if filter_new == FilterResult::Include {
-            let old_wrapper = NodeWrapper(old_node);
-            let new_wrapper = NodeWrapper(new_node);
-            let old_interfaces = old_wrapper.interfaces();
-            let new_interfaces = new_wrapper.interfaces();
-            let kept_interfaces = old_interfaces & new_interfaces;
-            self.adapter
-                .unregister_interfaces(new_wrapper.id(), old_interfaces ^ kept_interfaces);
-            self.adapter
-                .register_interfaces(new_node.id(), new_interfaces ^ kept_interfaces);
-            let bounds = *self.adapter.context.read_root_window_bounds();
-            new_wrapper.notify_changes(&bounds, self.adapter, &old_wrapper);
-            self.emit_text_selection_change(Some(old_node), new_node);
-            if new_node.is_selected() != old_node.is_selected() {
-                self.enqueue_selection_changed_if_needed(new_node);
-            }
+        if exposure::dependencies_changed(old_node, new_node) {
+            self.reconcile_exposure(old_node, new_node);
+        } else {
+            self.update_exposed_node(old_node, new_node);
         }
     }
 
@@ -568,6 +532,7 @@ impl Adapter {
         let mut tree = self.context.tree.write().unwrap();
         tree.update_and_process_changes(update, &mut handler);
         drop(tree);
+        handler.emit_children_changed();
         handler.emit_selection_changed();
     }
 
@@ -575,6 +540,9 @@ impl Adapter {
         let mut handler = AdapterChangeHandler::new(self);
         let mut tree = self.context.tree.write().unwrap();
         tree.update_host_focus_state_and_process_changes(is_focused, &mut handler);
+        drop(tree);
+        handler.emit_children_changed();
+        handler.emit_selection_changed();
     }
 
     fn window_created(&self, adapter_index: usize, window: FullNodeId) {
