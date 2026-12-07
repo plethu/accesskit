@@ -56,10 +56,11 @@ impl NodeWrapper<'_> {
         self.0.id()
     }
 
-    fn filtered_child_ids(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = NodeId> + FusedIterator<Item = NodeId> + '_ {
-        self.0.filtered_children(&filter).map(|child| child.id())
+    fn filtered_child_ids<'f>(
+        &'f self,
+        filter: &'f impl Fn(&Node) -> FilterResult,
+    ) -> impl DoubleEndedIterator<Item = NodeId> + FusedIterator<Item = NodeId> + 'f {
+        self.0.filtered_children(filter).map(|child| child.id())
     }
 
     pub(crate) fn role(&self) -> AtspiRole {
@@ -317,6 +318,13 @@ impl NodeWrapper<'_> {
         if state.is_modal() {
             atspi_state.insert(State::Modal);
         }
+        // As Chromium and GTK do: a disclosure is expandable, and expanded when open.
+        if let Some(expanded) = state.data().is_expanded() {
+            atspi_state.insert(State::Expandable);
+            if expanded {
+                atspi_state.insert(State::Expanded);
+            }
+        }
         if let Some(selected) = state.is_selected() {
             if !state.is_disabled() {
                 atspi_state.insert(State::Selectable);
@@ -348,10 +356,12 @@ impl NodeWrapper<'_> {
             _ => {}
         }
 
-        if state.is_read_only_supported() && state.is_read_only_or_disabled() {
-            atspi_state.insert(State::ReadOnly);
-        } else {
-            atspi_state.insert(State::Enabled | State::Sensitive);
+        if !state.is_disabled() {
+            if state.is_read_only_supported() && state.is_read_only() {
+                atspi_state.insert(State::ReadOnly);
+            } else {
+                atspi_state.insert(State::Enabled | State::Sensitive);
+            }
         }
 
         if self.is_focused() {
@@ -522,7 +532,6 @@ impl NodeWrapper<'_> {
         self.notify_state_changes(adapter, old);
         self.notify_property_changes(adapter, old);
         self.notify_bounds_changes(window_bounds, adapter, old);
-        self.notify_children_changes(adapter, old);
     }
 
     fn notify_state_changes(&self, adapter: &Adapter, old: &NodeWrapper<'_>) {
@@ -605,20 +614,32 @@ impl NodeWrapper<'_> {
         }
     }
 
-    fn notify_children_changes(&self, adapter: &Adapter, old: &NodeWrapper<'_>) {
-        let old_filtered_children = old.filtered_child_ids().collect::<Vec<NodeId>>();
-        let new_filtered_children = self.filtered_child_ids().collect::<Vec<NodeId>>();
-        for (index, child) in new_filtered_children.iter().enumerate() {
-            if !old_filtered_children.contains(child) {
-                adapter.emit_object_event(self.id(), ObjectEvent::ChildAdded(index, *child));
+    /// Child edges added or removed between two tree states, each filtered by its own state's
+    /// exposure rule.
+    pub(crate) fn children_changes(
+        &self,
+        old: &NodeWrapper<'_>,
+        old_filter: &impl Fn(&Node) -> FilterResult,
+        new_filter: &impl Fn(&Node) -> FilterResult,
+    ) -> Vec<ObjectEvent> {
+        let old_children = old.filtered_child_ids(old_filter).collect::<Vec<_>>();
+        let new_children = self.filtered_child_ids(new_filter).collect::<Vec<_>>();
+        let old_ids = old_children.iter().copied().collect::<std::collections::HashSet<_>>();
+        let new_ids = new_children.iter().copied().collect::<std::collections::HashSet<_>>();
+        let mut events = Vec::new();
+        for (index, child) in new_children.into_iter().enumerate() {
+            if !old_ids.contains(&child) {
+                events.push(ObjectEvent::ChildAdded(index, child));
             }
         }
-        for child in old_filtered_children.into_iter() {
-            if !new_filtered_children.contains(&child) {
-                adapter.emit_object_event(self.id(), ObjectEvent::ChildRemoved(child));
+        for child in old_children {
+            if !new_ids.contains(&child) {
+                events.push(ObjectEvent::ChildRemoved(child));
             }
         }
+        events
     }
+
 }
 
 #[derive(Clone)]
