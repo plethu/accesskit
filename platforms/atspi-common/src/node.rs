@@ -591,8 +591,10 @@ impl NodeWrapper<'_> {
                 ObjectEvent::PropertyChanged(Property::Role(role)),
             );
         }
+        // A value's text is what a screen reader says for it (`value_text`),
+        // so a change of the text alone is a change of the value.
         if let Some(value) = self.current_value() {
-            if Some(value) != old.current_value() {
+            if Some(value) != old.current_value() || self.0.value() != old.0.value() {
                 adapter.emit_object_event(
                     self.id(),
                     ObjectEvent::PropertyChanged(Property::Value(value)),
@@ -624,8 +626,14 @@ impl NodeWrapper<'_> {
     ) -> Vec<ObjectEvent> {
         let old_children = old.filtered_child_ids(old_filter).collect::<Vec<_>>();
         let new_children = self.filtered_child_ids(new_filter).collect::<Vec<_>>();
-        let old_ids = old_children.iter().copied().collect::<std::collections::HashSet<_>>();
-        let new_ids = new_children.iter().copied().collect::<std::collections::HashSet<_>>();
+        let old_ids = old_children
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>();
+        let new_ids = new_children
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>();
         let mut events = Vec::new();
         for (index, child) in new_children.into_iter().enumerate() {
             if !old_ids.contains(&child) {
@@ -639,7 +647,6 @@ impl NodeWrapper<'_> {
         }
         events
     }
-
 }
 
 #[derive(Clone)]
@@ -1620,6 +1627,13 @@ impl PlatformNode {
             let wrapper = NodeWrapper(&node);
             Ok(wrapper.current_value().unwrap_or(0.0))
         })
+    }
+
+    /// The value as text, for the AT-SPI Value interface's `Text` property
+    /// (at-spi2-core 2.46): what a screen reader says in place of the number,
+    /// such as "2 seconds of 8". Empty when the node has none.
+    pub fn value_text(&self) -> Result<String> {
+        self.resolve(|node| Ok(node.value().unwrap_or_default()))
     }
 
     pub fn set_current_value(&self, value: f64) -> Result<()> {
