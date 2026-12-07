@@ -142,3 +142,11 @@ of 8". Orca reads `Text` for a value since Orca 46 (`AXValue.get_current_value_t
 now announces the value, as a change of the number does. `adapter/value_tests.rs` covers both.
 Drop this commit when upstream publishes the text.
 
+The `fix: Watch the IsEnabled property` commit is upstream's
+[#715](https://github.com/AccessKit/accesskit/pull/715) (`e7299a7`), cherry-picked unchanged: it
+ships in `accesskit_unix` 0.22.0, which needs a newer AccessKit family than Recite's. at-spi2-core
+2.61 removed `org.a11y.Status.ScreenReaderEnabled` (at-spi2-core `c674dc9`), the only property
+0.21.1 waits for before it activates, so on a current desktop no adapter on this branch reached a
+screen reader. The launcher now keeps `IsEnabled` true while an assistive technology listens, and
+Orca sets it as it starts. Drop the cherry-pick when the pinned AccessKit family includes it.
+
