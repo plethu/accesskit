@@ -1,10 +1,12 @@
 # Recite Writer patches
 
 This branch carries fixes that [Recite](https://github.com/plethu/recite)'s Writer needs in
-`accesskit_consumer` 0.36.0 and `accesskit_atspi_common` 0.18.1, on top of revision
+`accesskit_consumer` 0.36.0 and `accesskit_atspi_common` 0.18.1, and one that
+[cuebook](https://github.com/plethu/cuebook)'s lab needs in those and `accesskit_unix` 0.21.1, on
+top of revision
 `f40dfc01a0c0e76de535969f82fb35e19513737d`. Each fix is its own commit, so it can be proposed
 upstream separately; apart from the disabled-state backport, none is upstream yet. The
-`build: Resolve accesskit from crates.io` commit and this file exist only for Recite.
+`build: Resolve accesskit from crates.io` commits and this file exist only for Recite and cuebook.
 
 ## accesskit_consumer
 
@@ -122,3 +124,21 @@ Linux a screen reader couldn't tell which of Writer's scene disclosures was open
 events follow from the existing state diff. `adapter/expanded_tests.rs` covers opening, closing,
 gaining and losing the state; Writer's native probes check the open scene's row through it. Drop
 this commit when upstream maps the state.
+
+## accesskit_unix
+
+Source: `accesskit_unix` 0.21.1 from crates.io, upstream revision
+`f40dfc01a0c0e76de535969f82fb35e19513737d`, under MIT OR Apache-2.0; its source here is identical
+to the published crate's. Patch it with the other two, at the same revision, so its path
+dependency on `accesskit_atspi_common` is the patched one.
+
+the `accesskit-value-text` commit publishes a node's value text as the AT-SPI Value interface's
+`Text` property (at-spi2-core 2.46), as GTK 4 does, with an empty string when there is none.
+Upstream publishes only the numeric value (checked in `adapters/unix/src/atspi/interfaces/value.rs`
+at upstream main, 7 December 2026), so on Linux a screen reader spoke a slider as its number
+where Windows and macOS spoke its text: cuebook's lab position slider said "1200" for "2 seconds
+of 8". Orca reads `Text` for a value since Orca 46 (`AXValue.get_current_value_text` in
+`src/orca/ax_value.py`), and falls back to the number when it is empty. A change of the text alone
+now announces the value, as a change of the number does. `adapter/value_tests.rs` covers both.
+Drop this commit when upstream publishes the text.
+

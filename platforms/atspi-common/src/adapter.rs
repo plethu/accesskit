@@ -30,6 +30,8 @@ use std::{
 #[cfg(test)]
 mod expanded_tests;
 mod exposure;
+#[cfg(test)]
+mod value_tests;
 
 struct AdapterChangeHandler<'a> {
     adapter: &'a Adapter,
