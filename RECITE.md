@@ -5,7 +5,8 @@ This branch carries fixes that [Recite](https://github.com/plethu/recite)'s Writ
 [cuebook](https://github.com/plethu/cuebook)'s lab needs in those and `accesskit_unix` 0.21.1, on
 top of revision
 `f40dfc01a0c0e76de535969f82fb35e19513737d`. Each fix is its own commit, so it can be proposed
-upstream separately; apart from the disabled-state backport, none is upstream yet. The
+upstream separately; apart from the disabled-state backport and the two `accesskit_unix`
+activation backports below, none is upstream yet. The
 `build: Resolve accesskit from crates.io` commits and this file exist only for Recite and cuebook.
 
 ## accesskit_consumer
@@ -128,19 +129,23 @@ this commit when upstream maps the state.
 ## accesskit_unix
 
 Source: `accesskit_unix` 0.21.1 from crates.io, upstream revision
-`f40dfc01a0c0e76de535969f82fb35e19513737d`, under MIT OR Apache-2.0; its source here is identical
-to the published crate's. Patch it with the other two, at the same revision, so its path
+`f40dfc01a0c0e76de535969f82fb35e19513737d`, under MIT OR Apache-2.0. The base this branch's commits apply to is
+identical to the published crate's source. Patch it with the other two, at the same revision, so its path
 dependency on `accesskit_atspi_common` is the patched one.
 
 the `accesskit-value-text` commit publishes a node's value text as the AT-SPI Value interface's
 `Text` property (at-spi2-core 2.46), as GTK 4 does, with an empty string when there is none.
 Upstream publishes only the numeric value (checked in `adapters/unix/src/atspi/interfaces/value.rs`
 at upstream main, 7 December 2026), so on Linux a screen reader spoke a slider as its number
-where Windows and macOS spoke its text: cuebook's lab position slider said "1200" for "2 seconds
-of 8". Orca reads `Text` for a value since Orca 46 (`AXValue.get_current_value_text` in
+where Windows and macOS spoke its text: cuebook's lab position slider said "2" for "2 seconds of
+8". Orca reads `Text` for a value since Orca 46 (`AXValue.get_current_value_text` in
 `src/orca/ax_value.py`), and falls back to the number when it is empty. A change of the text alone
-now announces the value, as a change of the number does. `adapter/value_tests.rs` covers both.
-Drop this commit when upstream publishes the text.
+now announces the value, as a change of the number does. `adapter/value_tests.rs` covers both at
+`PlatformNode::value_text`; the D-Bus property's name was checked by reading it with `busctl` from a
+running app. The commit also carries rustfmt's reformatting of the `old_ids`/`new_ids` lines in
+`node.rs` from the exposure commits; leave that out when proposing it upstream. Masonry's slider and
+split set a string value only from text meant to be spoken (the xilem fork), since a published string
+is read in place of the number. Drop this commit when upstream publishes the text.
 
 The `fix: Watch the IsEnabled property` commit is upstream's
 [#715](https://github.com/AccessKit/accesskit/pull/715) (`e7299a7`), cherry-picked unchanged: it
@@ -149,4 +154,14 @@ ships in `accesskit_unix` 0.22.0, which needs a newer AccessKit family than Reci
 0.21.1 waits for before it activates, so on a current desktop no adapter on this branch reached a
 screen reader. The launcher now keeps `IsEnabled` true while an assistive technology listens, and
 Orca sets it as it starts. Drop the cherry-pick when the pinned AccessKit family includes it.
+
+The `fix: Don't panic on recoverable D-Bus errors` commit is upstream's
+[#741](https://github.com/AccessKit/accesskit/pull/741) (`a7d6545`), backported by hand: its call
+sites in `bus.rs` differ around #719, which this branch lacks. Before activation worked, a D-Bus error
+other than a broken pipe could never happen; now it would panic the accessibility thread, leaving
+the app silent to the screen reader for the rest of the session. Drop it with the cherry-pick above.
+
+As upstream does, a second `IsEnabled` = true notification builds a new bus connection while active
+adapters keep their objects on the old one, so their nodes become unknown objects. Whether the
+launcher re-sends an unchanged `IsEnabled` wasn't checked; upstream main behaves the same.
 
