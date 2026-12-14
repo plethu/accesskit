@@ -15,9 +15,10 @@ pub(super) struct ExposureChanges {
     updated: HashSet<FullNodeId>,
     parents: HashSet<FullNodeId>,
     children_events: Vec<(FullNodeId, ObjectEvent)>,
-    /// One update compares a fixed old and new tree state; each is filtered once per node.
-    old_filter: ReachableFilter,
-    new_filter: ReachableFilter,
+    /// One update compares a fixed old and new tree state; each is filtered once per node,
+    /// here and by the change handler.
+    pub(super) old_filter: ReachableFilter,
+    pub(super) new_filter: ReachableFilter,
 }
 
 #[cfg(test)]
@@ -112,8 +113,10 @@ impl AdapterChangeHandler<'_> {
         );
         match results {
             (FilterResult::Include, FilterResult::Include) => {
-                let old_wrapper = NodeWrapper(old);
-                let new_wrapper = NodeWrapper(new);
+                let old_filter = |node: &NodeRef| self.exposure.old_filter.filter(node);
+                let new_filter = |node: &NodeRef| self.exposure.new_filter.filter(node);
+                let old_wrapper = NodeWrapper(old, &old_filter);
+                let new_wrapper = NodeWrapper(new, &new_filter);
                 let old_interfaces = old_wrapper.interfaces();
                 let new_interfaces = new_wrapper.interfaces();
                 let kept = old_interfaces & new_interfaces;
@@ -125,7 +128,10 @@ impl AdapterChangeHandler<'_> {
                 new_wrapper.notify_changes(&bounds, self.adapter, &old_wrapper);
                 self.emit_text_selection_change(Some(old), new);
                 if new.is_selected() != old.is_selected() {
-                    self.enqueue_selection_changed_if_needed(new);
+                    self.enqueue_selection_changed_if_needed(selection_container(
+                        new,
+                        &self.exposure.new_filter,
+                    ));
                 }
                 self.queue_children_changes(old, new);
             }
@@ -146,11 +152,8 @@ impl AdapterChangeHandler<'_> {
             return;
         }
         let (old_filter, new_filter) = (&self.exposure.old_filter, &self.exposure.new_filter);
-        let events = NodeWrapper(new).children_changes(
-            &NodeWrapper(old),
-            &|node| old_filter.filter(node),
-            &|node| new_filter.filter(node),
-        );
+        let events = NodeWrapper(new, &|node| new_filter.filter(node))
+            .children_changes(&NodeWrapper(old, &|node| old_filter.filter(node)));
         self.exposure
             .children_events
             .extend(events.into_iter().map(|event| (new.id(), event)));
