@@ -27,6 +27,14 @@ affected region once per update, announces changed child lists after registratio
 entering or leaving exposure through its own add and remove paths so AT-SPI cache events still fire.
 Drop when upstream exposes expanded state and keeps filtered exposure consistent after scrolling.
 
+## Cached exposure in accesskit_atspi_common
+
+Requests that walk many nodes (child lists, parents, indices, cache items, hit tests, selection),
+initial registration and each update filter through one `ReachableFilter` per tree state instead of
+re-walking every node's ancestors. On deep trees the uncached walks held the tree lock long enough
+to stall the toolkit's updates and screen-reader requests behind each other. Builds on the two
+themes above; drop when upstream filters through a cache.
+
 ## Value text in accesskit_unix
 
 Upstream [#891](https://github.com/AccessKit/accesskit/pull/891) (`f0a9cb9`), carried unchanged,

@@ -16,7 +16,9 @@ use crate::{
     util::WindowBounds,
 };
 use accesskit::{ActionHandler, Role, TreeUpdate};
-use accesskit_consumer::{FilterResult, FullNodeId, NodeRef, Tree, TreeChangeHandler, TreeState};
+use accesskit_consumer::{
+    FilterResult, FullNodeId, NodeRef, ReachableFilter, Tree, TreeChangeHandler, TreeState,
+};
 use atspi_common::{InterfaceSet, Politeness, State};
 use std::fmt::{Debug, Formatter};
 use std::{
@@ -30,6 +32,8 @@ use std::{
 #[cfg(test)]
 mod expanded_tests;
 mod exposure;
+#[cfg(test)]
+mod filter_cost_tests;
 
 struct AdapterChangeHandler<'a> {
     adapter: &'a Adapter,
@@ -61,7 +65,8 @@ impl<'a> AdapterChangeHandler<'a> {
 
         let role = node.role();
         let is_root = node.is_root();
-        let wrapper = NodeWrapper(node);
+        let new_filter = |node: &NodeRef| self.exposure.new_filter.filter(node);
+        let wrapper = NodeWrapper(node, &new_filter);
         let interfaces = wrapper.interfaces();
         self.adapter.register_interfaces(node.id(), interfaces);
         self.adapter.emit_cache_added(node.id());
@@ -83,7 +88,10 @@ impl<'a> AdapterChangeHandler<'a> {
             }
         }
         if let Some(true) = node.is_selected() {
-            self.enqueue_selection_changed_if_needed(node);
+            self.enqueue_selection_changed_if_needed(selection_container(
+                node,
+                &self.exposure.new_filter,
+            ));
         }
     }
 
@@ -96,7 +104,8 @@ impl<'a> AdapterChangeHandler<'a> {
 
         let role = node.role();
         let is_root = node.is_root();
-        let wrapper = NodeWrapper(node);
+        let old_filter = |node: &NodeRef| self.exposure.old_filter.filter(node);
+        let wrapper = NodeWrapper(node, &old_filter);
         if is_root && role == Role::Window {
             self.adapter.window_destroyed(node.id());
         }
@@ -106,7 +115,10 @@ impl<'a> AdapterChangeHandler<'a> {
         self.adapter
             .unregister_interfaces(node.id(), wrapper.interfaces());
         if let Some(true) = node.is_selected() {
-            self.enqueue_selection_changed_if_needed(node);
+            self.enqueue_selection_changed_if_needed(selection_container(
+                node,
+                &self.exposure.old_filter,
+            ));
         }
     }
 
@@ -176,8 +188,8 @@ impl<'a> AdapterChangeHandler<'a> {
     fn emit_text_change_if_needed(&mut self, old_node: &NodeRef, new_node: &NodeRef) {
         if let Role::TextRun | Role::GenericContainer = new_node.role() {
             if let (Some(old_parent), Some(new_parent)) = (
-                old_node.filtered_parent(&filter),
-                new_node.filtered_parent(&filter),
+                old_node.filtered_parent(&|node| self.exposure.old_filter.filter(node)),
+                new_node.filtered_parent(&|node| self.exposure.new_filter.filter(node)),
             ) {
                 self.emit_text_change_if_needed_parent(&old_parent, &new_parent);
             }
@@ -238,7 +250,10 @@ impl<'a> AdapterChangeHandler<'a> {
         }
     }
 
-    fn enqueue_selection_changed_if_needed_parent(&mut self, node: NodeRef) {
+    fn enqueue_selection_changed_if_needed(&mut self, container: Option<NodeRef>) {
+        let Some(node) = container else {
+            return;
+        };
         if !node.is_container_with_selectable_children() {
             return;
         }
@@ -247,15 +262,6 @@ impl<'a> AdapterChangeHandler<'a> {
             return;
         }
         self.selection_changed.insert(id);
-    }
-
-    fn enqueue_selection_changed_if_needed(&mut self, node: &NodeRef) {
-        if !node.is_item_like() {
-            return;
-        }
-        if let Some(node) = node.selection_container(&filter) {
-            self.enqueue_selection_changed_if_needed_parent(node);
-        }
     }
 
     fn emit_selection_changed(&mut self) {
@@ -269,9 +275,17 @@ impl<'a> AdapterChangeHandler<'a> {
     }
 }
 
+/// The container that reports a selection change to `item`, judged in `item`'s own tree state.
+fn selection_container<'a>(item: &NodeRef<'a>, filter: &ReachableFilter) -> Option<NodeRef<'a>> {
+    if !item.is_item_like() {
+        return None;
+    }
+    item.selection_container(&|node| filter.filter(node))
+}
+
 impl TreeChangeHandler for AdapterChangeHandler<'_> {
     fn node_added(&mut self, node: &NodeRef) {
-        if filter(node) == FilterResult::Include {
+        if self.exposure.new_filter.filter(node) == FilterResult::Include {
             self.add_node(node);
         }
     }
@@ -288,11 +302,13 @@ impl TreeChangeHandler for AdapterChangeHandler<'_> {
     fn focus_moved(&mut self, old_node: Option<&NodeRef>, new_node: Option<&NodeRef>) {
         if let (None, Some(new_node)) = (old_node, new_node) {
             if let Some(root_window) = root_window(new_node.tree_state) {
-                self.adapter.window_activated(&NodeWrapper(&root_window));
+                self.adapter
+                    .window_activated(&NodeWrapper(&root_window, &filter));
             }
         } else if let (Some(old_node), None) = (old_node, new_node) {
             if let Some(root_window) = root_window(old_node.tree_state) {
-                self.adapter.window_deactivated(&NodeWrapper(&root_window));
+                self.adapter
+                    .window_deactivated(&NodeWrapper(&root_window, &filter));
             }
         }
         if let Some(node) = new_node {
@@ -307,7 +323,7 @@ impl TreeChangeHandler for AdapterChangeHandler<'_> {
     }
 
     fn node_removed(&mut self, node: &NodeRef) {
-        if filter(node) == FilterResult::Include {
+        if self.exposure.old_filter.filter(node) == FilterResult::Include {
             self.remove_node(node);
         }
     }
@@ -406,13 +422,18 @@ impl Adapter {
     }
 
     fn register_tree(&self) {
-        fn add_children(node: NodeRef<'_>, to_add: &mut Vec<(FullNodeId, InterfaceSet)>) {
-            for child in node.filtered_children(&filter) {
+        fn add_children(
+            reachable: &ReachableFilter,
+            node: NodeRef<'_>,
+            to_add: &mut Vec<(FullNodeId, InterfaceSet)>,
+        ) {
+            let cached_filter = |node: &NodeRef| reachable.filter(node);
+            for child in node.filtered_children(cached_filter) {
                 let child_id = child.id();
-                let wrapper = NodeWrapper(&child);
+                let wrapper = NodeWrapper(&child, &cached_filter);
                 let interfaces = wrapper.interfaces();
                 to_add.push((child_id, interfaces));
-                add_children(child, to_add);
+                add_children(reachable, child, to_add);
             }
         }
 
@@ -427,9 +448,10 @@ impl Adapter {
             let adapter_index = app_context.adapter_index(self.id).unwrap();
             let root = tree_state.root();
             let root_id = root.id();
-            let wrapper = NodeWrapper(&root);
+            let reachable = ReachableFilter::new();
+            let wrapper = NodeWrapper(&root, &|node| reachable.filter(node));
             objects_to_add.push((root_id, wrapper.interfaces()));
-            add_children(root, &mut objects_to_add);
+            add_children(&reachable, root, &mut objects_to_add);
             (adapter_index, root_id)
         };
 
