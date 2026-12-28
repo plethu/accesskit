@@ -4,8 +4,11 @@ This fork's `main` is AccessKit release commit `6d0a5fe` (`accesskit` 0.25.2, `a
 0.39.3, `accesskit_atspi_common` 0.21.2, `accesskit_unix` 0.24.2), plus one commit per theme so each
 can be dropped or proposed upstream on its own.
 
-Apps patch `accesskit`, `accesskit_consumer`, `accesskit_atspi_common` and `accesskit_unix`
-together at one revision, which keeps one copy of each type.
+[plethu/xilem](https://github.com/plethu/xilem) names every AccessKit crate it uses by this address and
+`rev`, so its apps need no patch. An app that names one itself writes the same address and `rev`,
+with all 40 digits, which keeps one copy of each type. An app whose toolkit takes AccessKit from
+crates.io patches `accesskit`, `accesskit_consumer`, `accesskit_atspi_common` and `accesskit_unix`
+together at one revision instead.
 
 ## Reachable filtering in accesskit_consumer
 
