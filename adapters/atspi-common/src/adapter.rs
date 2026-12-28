@@ -449,7 +449,8 @@ impl Adapter {
             let root = tree_state.root();
             let root_id = root.id();
             let reachable = ReachableFilter::new();
-            let wrapper = NodeWrapper(&root, &|node| reachable.filter(node));
+            let cached_filter = |node: &NodeRef| reachable.filter(node);
+            let wrapper = NodeWrapper(&root, &cached_filter);
             objects_to_add.push((root_id, wrapper.interfaces()));
             add_children(&reachable, root, &mut objects_to_add);
             (adapter_index, root_id)
